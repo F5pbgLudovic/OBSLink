@@ -80,7 +80,7 @@ static const char* kWatchScript = R"JS(
    // Twitch : chaque ligne est un element unique (la meme phrase peut etre ecrite deux fois) ; on memorise l'element, pas le texte
    // Twitch : une vraie ligne contient « pseudo: texte » ; on ignore les bandeaux (ex. « Nouveautés »)
    if (isTw && tx.indexOf(':') < 1) return;
-   if (!isKick) { if (tx.length < 2 || el.__obl) return; el.__obl = 1; n++; document.title = 'OBSLINK-MSG-' + n + '|' + tx.slice(0, 100); return; }
+   if (!isKick) { if (tx.length < 2 || el.__obl) return; el.__obl = 1; track(el, tx); n++; document.title = 'OBSLINK-MSG-' + n + '|' + tx.slice(0, 100); return; }
    // kick : un meme texte ne re-sonne qu'apres 8 s (les lignes redessinees par la liste virtuelle ne sonnent pas)
    if (tx.length < 2 || recent[tx] === 1 || (recent[tx] && Date.now() - recent[tx] < 2000)) return;
    // kick : une vraie ligne contient Â« pseudo: texte Â» ; on ignore les bandeaux de l'interface (ex. Â« Nouveaux messages Â»)
@@ -90,8 +90,9 @@ static const char* kWatchScript = R"JS(
    if (isKick && hm) {
      var d = new Date(), age = (d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds()) - (parseInt(hm[1], 10) * 3600 + parseInt(hm[2], 10) * 60);
      if (age < 0) age += 86400;
-     if (age > 75) { recent[tx] = 1; return; }
+     if (age > 75) { recent[tx] = 1; track(el, tx, hm[1] + ':' + hm[2]); return; }
    }
+   track(el, tx, hm ? hm[1] + ':' + hm[2] : null); // kick : l'heure native n'est pas visible, on l'affiche
    recent[tx] = Date.now(); order.push(tx);
    if (order.length > 400) delete recent[order.shift()];
    try { localStorage.setItem('obslink_recent', JSON.stringify(order)); } catch (e) {}
@@ -107,7 +108,59 @@ static const char* kWatchScript = R"JS(
    return e.tagName.toLowerCase() + (e.id ? '#' + e.id.slice(0, 20) : '') + '.' + String(e.className && e.className.baseVal === undefined ? e.className : '').slice(0, 60).replace(/\s+/g, '.') + '[' + a.join(',') + ']';
  }
  // diagnostic kick : signatures des elements ajoutes, relues dans le journal d'OBS
- if (/twitch\.tv/.test(location.host)) DEBUG = true; // diagnostic Twitch (pas de son constate le 2026-11-25)
+ // 1.03 : heure de chaque nouveau message (YouTube, Twitch ; kick l'affiche deja) et messages supprimes barres au lieu d'etre effaces
+ var isYt = /youtube\.com/.test(location.host);
+ var stl = document.createElement('style');
+ stl.textContent = '.obl-t{opacity:.7;font-size:.85em;margin-right:6px;font-weight:600}.obl-del,.obl-del *{color:#ffd400 !important}.obl-gone,.obl-gone *{color:#ffd400 !important}.obl-gone [id*=menu],.obl-gone [class*=menu],.obl-gone [id*=action],.obl-gone [class*=inline-action],.obl-gone tp-yt-paper-listbox,.obl-gone tp-yt-iron-dropdown,.obl-gone yt-icon-button{display:none !important}.obl-orig{display:block;font-style:italic;word-break:break-word}';
+ document.documentElement.appendChild(stl);
+ function two(v){ return (v < 10 ? '0' : '') + v; }
+ function track(el, tx, lab){
+   el.__obsnap = tx;
+   // texte du message seul (sans pseudo ni menu de moderation) : c'est lui qu'on re-affiche s'il est supprime
+   var mb = isYt ? el.querySelector('#message') : isTw ? el.querySelector('[data-a-target=chat-line-message-body]') : null;
+   el.__obsmsg = ((mb && mb.textContent) || tx).replace(/\s+/g, ' ').trim();
+   if (el.__obstamp) return; el.__obstamp = 1;
+   var d = new Date(), sp = document.createElement('span');
+   sp.className = 'obl-t'; sp.textContent = lab || (two(d.getHours()) + ':' + two(d.getMinutes()));
+   var tg = (isYt && el.querySelector('#content')) || (isKick && el.firstElementChild) || el;
+   tg.insertBefore(sp, tg.firstChild);
+ }
+ function lineOf(nd){
+   if (nd && nd.nodeType === 3) nd = nd.parentElement;
+   if (!nd || !nd.closest) return null;
+   var ln = null;
+   if (isYt) ln = nd.closest('yt-live-chat-text-message-renderer');
+   else if (isTw) {
+     var ct = nd.closest(TWC);
+     if (ct && nd !== ct) { ln = nd; while (ln.parentElement && ln.parentElement !== ct && !ln.parentElement.matches(TWC)) ln = ln.parentElement; }
+   }
+   return ln && ln.__obsnap ? ln : null;
+ }
+ var DELRE = /(message (deleted|removed|supprim)|supprim.{0,12}par un mod)/i;
+ function markDel(el){
+   el.__obdel = 1; el.classList.add('obl-del');
+   var s = document.createElement('span'); s.className = 'obl-orig'; s.textContent = el.__obsmsg || el.__obsnap;
+   el.appendChild(s);
+   document.title = 'OBSLINK-DBG-SUPPRIME ' + el.__obsnap.slice(0, 80);
+ }
+ var KEEPDEL = false; // conservation des messages supprimes : DESACTIVEE (YouTube/Twitch ne laissent que « message supprime », rien a re-afficher de facon fiable) ; voir LISEZMOI.txt 1.03
+ if (!isKick && KEEPDEL) new MutationObserver(function(ms){
+   for (var i = 0; i < ms.length; i++) {
+     // YouTube retire la ligne d'un message supprime : on la remet a sa place, barree (le menage du haut de liste est ignore : pas de voisin precedent)
+     if (isYt && ms[i].removedNodes.length && ms[i].previousSibling && ms[i].target.isConnected) {
+       for (var r = 0; r < ms[i].removedNodes.length; r++) {
+         var rm = ms[i].removedNodes[r];
+         if (rm.nodeType !== 1 || !rm.__obsnap || rm.__obdel) continue;
+         rm.__obdel = 1; rm.classList.add('obl-del'); rm.classList.add('obl-gone');
+         var nx = ms[i].nextSibling && ms[i].nextSibling.parentNode === ms[i].target ? ms[i].nextSibling : null;
+         ms[i].target.insertBefore(rm, nx);
+         document.title = 'OBSLINK-DBG-SUPPRIME-YT ' + rm.__obsnap.slice(0, 80);
+       }
+     }
+     var el = lineOf(ms[i].target);
+     if (el && !el.__obdel && ((el.hasAttribute && el.hasAttribute('is-deleted')) || DELRE.test(el.textContent))) markDel(el);
+   }
+ }).observe(document.documentElement, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['is-deleted', 'class']});
  if (DEBUG) setInterval(function(){ if (q.length) document.title = 'OBSLINK-DBG-' + q.shift(); }, 400);
  new MutationObserver(function(ms){
    if (Date.now() - t0 < quiet) return;
@@ -405,6 +458,7 @@ private:
         auto actSize = menu.addAction(QString::fromUtf8(obs_module_text("Chat.SameSize")));
         auto actSet = menu.addAction(QString::fromUtf8(obs_module_text("Chat.SoundSettings")));
         auto actReload = menu.addAction(QString::fromUtf8(obs_module_text("Chat.Reload")));
+        auto actReset = menu.addAction(QString::fromUtf8(obs_module_text("Chat.Reset")));
         auto chosen = menu.exec(pos);
         if (chosen == actOn) {
             cfg_.enabled = actOn->isChecked();
@@ -419,6 +473,10 @@ private:
             SoundDialog();
         } else if (chosen == actReload) {
             if (web_) web_->reloadPage();
+        } else if (chosen == actReset) {
+            // detruit le navigateur du dock et le recree depuis l adresse de depart (ex. YouTube bloque sur une mauvaise page)
+            if (web_) { lay_->removeWidget(web_); web_->hide(); web_->deleteLater(); web_ = nullptr; }
+            Apply(false);
         }
     }
 
