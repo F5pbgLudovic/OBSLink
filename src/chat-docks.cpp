@@ -115,7 +115,7 @@ static const char* kWatchScript = R"JS(
  document.documentElement.appendChild(stl);
  function two(v){ return (v < 10 ? '0' : '') + v; }
  function track(el, tx, lab){
-   el.__obsnap = tx;
+   el.__obsnap = tx; if (!el.__obst) el.__obst = Date.now();
    // texte du message seul (sans pseudo ni menu de moderation) : c'est lui qu'on re-affiche s'il est supprime
    var mb = isYt ? el.querySelector('#message') : isTw ? el.querySelector('[data-a-target=chat-line-message-body]') : null;
    el.__obsmsg = ((mb && mb.textContent) || tx).replace(/\s+/g, ' ').trim();
@@ -161,6 +161,38 @@ static const char* kWatchScript = R"JS(
      if (el && !el.__obdel && ((el.hasAttribute && el.hasAttribute('is-deleted')) || DELRE.test(el.textContent))) markDel(el);
    }
  }).observe(document.documentElement, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['is-deleted', 'class']});
+ // 1.04 YouTube : message garde en memoire 1 h ; s'il est supprime (« message supprime »), on le re-affiche en rouge, sans autre texte
+ var DELYT = /^[\[\(]?\s*(message (supprim|retir|deleted|removed)|ce message a ete)/i;
+ function ytRed(el){
+   var m = el.querySelector('#message'); if (!m || !el.__obsmsg) return;
+   if (m.textContent !== el.__obsmsg) m.textContent = el.__obsmsg;
+   el.classList.add('obl-red');
+ }
+ if (isYt) {
+   var st2 = document.createElement('style');
+   st2.textContent = '.obl-red #message,.obl-red #message *{color:#ff3b30 !important}.obl-red #deleted-state{display:none !important}';
+   document.documentElement.appendChild(st2);
+   new MutationObserver(function(ms){
+     for (var i = 0; i < ms.length; i++) {
+       var mt = ms[i];
+       if (mt.removedNodes.length && mt.previousSibling && mt.target.isConnected) {
+         for (var r = 0; r < mt.removedNodes.length; r++) {
+           var rm = mt.removedNodes[r];
+           if (rm.nodeType !== 1 || !rm.__obsmsg || rm.__obred || Date.now() - rm.__obst > 3600000) continue;
+           rm.__obred = 1; ytRed(rm);
+           var nx = mt.nextSibling && mt.nextSibling.parentNode === mt.target ? mt.nextSibling : null;
+           mt.target.insertBefore(rm, nx);
+         }
+       }
+       var nd = mt.target; if (nd && nd.nodeType === 3) nd = nd.parentElement;
+       var el = nd && nd.closest ? nd.closest('yt-live-chat-text-message-renderer') : null;
+       if (!el || !el.__obsmsg || Date.now() - el.__obst > 3600000) continue;
+       if (el.__obred) { ytRed(el); continue; }
+       var mb = el.querySelector('#message');
+       if (el.hasAttribute('is-deleted') || (mb && DELYT.test(mb.textContent.trim()) && !DELYT.test(el.__obsmsg))) { el.__obred = 1; ytRed(el); }
+     }
+   }).observe(document.documentElement, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['is-deleted']});
+ }
  if (DEBUG) setInterval(function(){ if (q.length) document.title = 'OBSLINK-DBG-' + q.shift(); }, 400);
  new MutationObserver(function(ms){
    if (Date.now() - t0 < quiet) return;
