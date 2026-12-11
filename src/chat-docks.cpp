@@ -161,38 +161,89 @@ static const char* kWatchScript = R"JS(
      if (el && !el.__obdel && ((el.hasAttribute && el.hasAttribute('is-deleted')) || DELRE.test(el.textContent))) markDel(el);
    }
  }).observe(document.documentElement, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['is-deleted', 'class']});
- // 1.04 YouTube : message garde en memoire 1 h ; s'il est supprime (« message supprime »), on le re-affiche en rouge, sans autre texte
+ // 1.05 YouTube : MIROIR du chat. Chaque ligne recue est copiee dans notre propre liste ; YouTube peut effacer/masquer l'original, la copie reste.
+ // Un message supprime (is-deleted, texte « message supprime » ou ligne retiree) est repasse en rouge, avec son texte d'origine.
  var DELYT = /^[\[\(]?\s*(message (supprim|retir|deleted|removed)|ce message a ete)/i;
- function ytRed(el){
-   var m = el.querySelector('#message'); if (!m || !el.__obsmsg) return;
-   if (m.textContent !== el.__obsmsg) m.textContent = el.__obsmsg;
-   el.classList.add('obl-red');
- }
- if (isYt) {
+ if (isYt) (function(){
    var st2 = document.createElement('style');
-   st2.textContent = '.obl-red #message,.obl-red #message *{color:#ff3b30 !important}.obl-red #deleted-state{display:none !important}';
+   st2.textContent = '#item-scroller{visibility:hidden !important}#contents #show-more{display:none !important}'
+     + '#obl-mir{position:absolute;left:0;right:0;top:0;bottom:0;overflow-y:auto;overflow-x:hidden;z-index:9;background:var(--yt-live-chat-background-color,#0f0f0f)}'
+     + '.obl-row{display:flex;align-items:flex-start;padding:4px 12px;font-size:13px;line-height:16px;color:var(--yt-live-chat-primary-text-color,#fff);overflow-wrap:break-word;word-break:break-word}'
+     + '.obl-row .obl-t{flex:none;opacity:.7;font-size:.85em;margin-right:6px;font-weight:600}.obl-c{flex:1;min-width:0;display:flex;align-items:flex-start}'
+     + '.obl-av{flex:none;width:24px;height:24px;border-radius:50%;margin-right:8px}.obl-b{flex:1;min-width:0}'
+     + '.obl-n{font-weight:500;margin-right:8px;color:var(--yt-live-chat-secondary-text-color,#aaa)}.obl-m img{height:20px;width:20px;vertical-align:middle;margin:0 1px}'
+     + '.obl-row[data-at=owner] .obl-n{background:#ffd600;color:#000;padding:0 4px;border-radius:2px}'
+     + '.obl-row[data-at=moderator] .obl-n{color:#5e84f1}.obl-row[data-at=member] .obl-n{color:#2ba640}'
+     + '.obl-x{display:block;font-style:italic;opacity:.9}.obl-row[data-k=auto-mod-message]{border-left:3px solid #ff9800}'
+     + '.obl-red .obl-m,.obl-red .obl-m *,.obl-red .obl-x{color:#ff3b30 !important}';
    document.documentElement.appendChild(st2);
-   new MutationObserver(function(ms){
-     for (var i = 0; i < ms.length; i++) {
-       var mt = ms[i];
-       if (mt.removedNodes.length && mt.previousSibling && mt.target.isConnected) {
-         for (var r = 0; r < mt.removedNodes.length; r++) {
-           var rm = mt.removedNodes[r];
-           if (rm.nodeType !== 1 || !rm.__obsmsg || rm.__obred || Date.now() - rm.__obst > 3600000) continue;
-           rm.__obred = 1; ytRed(rm);
-           var nx = mt.nextSibling && mt.nextSibling.parentNode === mt.target ? mt.nextSibling : null;
-           mt.target.insertBefore(rm, nx);
-         }
+   var itemsEl = null, mir = null, inn = null, pin = true, ids = {}, MAXR = 1500, RICH = /text-message/, SKIP = /engagement|product-picker|placeholder|view-model|ticker/;
+   function mTxt(el){ var m = el.querySelector('#message'); return m ? (m.textContent || '').replace(/\s+/g, ' ').trim() : ''; }
+   function isDel(el){ if (el.hasAttribute('is-deleted')) return true; var m = mTxt(el); return !!m && DELYT.test(m); }
+   function red(row){ if (row.__has) row.classList.add('obl-red'); }
+   function stick(){ if (pin && mir) mir.scrollTop = mir.scrollHeight; }
+   function fill(el, row, tries){
+     if (isDel(el)) { red(row); return; }
+     var tx = (el.textContent || '').replace(/\s+/g, ' ').trim();
+     if (!tx) { if (tries < 10) setTimeout(function(){ fill(el, row, tries + 1); }, 150); else if (!row.__has && row.parentNode) row.parentNode.removeChild(row); return; }
+     var c = row.__c, tg = el.tagName.toLowerCase();
+     c.textContent = '';
+     var mm = RICH.test(tg) ? el.querySelector('#message') : null;
+     if (mm) {
+       var im = el.querySelector('#author-photo img'), an = el.querySelector('#author-name');
+       if (im && im.src) { var av = document.createElement('img'); av.className = 'obl-av'; av.src = im.src; c.appendChild(av); }
+       var b = document.createElement('div'), n = document.createElement('span'), ms = document.createElement('span');
+       b.className = 'obl-b'; n.className = 'obl-n'; ms.className = 'obl-m';
+       n.textContent = an ? (an.textContent || '').replace(/[\u200b\s]+/g, ' ').trim() : '';
+       for (var q = 0; q < mm.childNodes.length; q++) {
+         var nd = mm.childNodes[q];
+         if (nd.nodeType === 1 && nd.tagName === 'IMG') ms.appendChild(nd.cloneNode(false)); else ms.appendChild(document.createTextNode(nd.textContent || ''));
        }
-       var nd = mt.target; if (nd && nd.nodeType === 3) nd = nd.parentElement;
-       var el = nd && nd.closest ? nd.closest('yt-live-chat-text-message-renderer') : null;
-       if (!el || !el.__obsmsg || Date.now() - el.__obst > 3600000) continue;
-       if (el.__obred) { ytRed(el); continue; }
-       var mb = el.querySelector('#message');
-       if (el.hasAttribute('is-deleted') || (mb && DELYT.test(mb.textContent.trim()) && !DELYT.test(el.__obsmsg))) { el.__obred = 1; ytRed(el); }
+       b.appendChild(n); b.appendChild(ms); c.appendChild(b);
+     } else { var s = document.createElement('span'); s.className = 'obl-x'; s.textContent = tx; c.appendChild(s); }
+     row.__has = 1; stick();
+   }
+   function add(el, hist){
+     if (!mir || el.nodeType !== 1 || SKIP.test(el.tagName.toLowerCase())) return;
+     if (el.id) { if (ids[el.id]) return; ids[el.id] = 1; }
+     var row = document.createElement('div'); row.className = 'obl-row';
+     row.setAttribute('data-k', el.tagName.toLowerCase().replace(/^yt-live-chat-|-renderer$/g, ''));
+     var at = el.getAttribute('author-type'); if (at) row.setAttribute('data-at', at);
+     if (!hist) { var d = new Date(), sp = document.createElement('span'); sp.className = 'obl-t'; sp.textContent = two(d.getHours()) + ':' + two(d.getMinutes()); row.appendChild(sp); }
+     var c = document.createElement('div'); c.className = 'obl-c'; row.appendChild(c); row.__c = c;
+     inn.appendChild(row); el.__oblrow = row;
+     while (inn.childElementCount > MAXR) inn.removeChild(inn.firstChild);
+     fill(el, row, 0);
+     setTimeout(function(){ if (!row.classList.contains('obl-red')) fill(el, row, 99); }, 1500);
+   }
+   function topOf(nd){ while (nd && nd.parentNode !== itemsEl) nd = nd.parentNode; return nd; }
+   var obs = new MutationObserver(function(ms){
+     for (var i = 0; i < ms.length; i++) {
+       var m = ms[i];
+       if (m.target === itemsEl) {
+         for (var a = 0; a < m.addedNodes.length; a++) add(m.addedNodes[a], false);
+         for (var r = 0; r < m.removedNodes.length; r++) { var rm = m.removedNodes[r]; if (m.previousSibling && rm.__oblrow) red(rm.__oblrow); }
+         continue;
+       }
+       var it = topOf(m.target);
+       if (it && it.__oblrow && !it.__oblrow.classList.contains('obl-red') && isDel(it)) red(it.__oblrow);
      }
-   }).observe(document.documentElement, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['is-deleted']});
- }
+   });
+   setInterval(function(){
+     var cur = document.querySelector('#item-scroller #items');
+     if (!cur || cur === itemsEl) return;
+     obs.disconnect(); itemsEl = cur;
+     var host = cur.closest('#contents') || cur.parentNode;
+     if (mir && mir.parentNode) mir.parentNode.removeChild(mir);
+     mir = document.createElement('div'); mir.id = 'obl-mir'; inn = document.createElement('div'); mir.appendChild(inn); host.appendChild(mir);
+     pin = true; ids = {};
+     mir.addEventListener('scroll', function(){ pin = mir.scrollHeight - mir.scrollTop - mir.clientHeight < 40; });
+     if (window.ResizeObserver) { var ro = new ResizeObserver(function(){ stick(); }); ro.observe(mir); ro.observe(inn); }
+     for (var k = 0; k < cur.children.length; k++) add(cur.children[k], true);
+     obs.observe(cur, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['is-deleted']});
+     stick();
+   }, 700);
+ })();
  if (DEBUG) setInterval(function(){ if (q.length) document.title = 'OBSLINK-DBG-' + q.shift(); }, 400);
  new MutationObserver(function(ms){
    if (Date.now() - t0 < quiet) return;
