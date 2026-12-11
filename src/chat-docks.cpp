@@ -14,6 +14,11 @@
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QElapsedTimer>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPixmap>
+#include <QIcon>
+#include <cmath>
 #include <fstream>
 #include <Windows.h>
 #include <mmsystem.h>
@@ -23,6 +28,41 @@ namespace obslink {
 
 static QCef* g_cef = nullptr;
 static bool g_loaded = false;
+
+// roue dentee dessinee (la police ne contient pas toujours le symbole) ; couleur = texte des boutons du theme
+static QIcon GearIcon(const QColor& col)
+{
+    const int S = 48; // 24 px a l'echelle 2
+    QPixmap pm(S, S);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const double c = S / 2.0, ro = 21.0, ri = 15.5, hole = 6.5;
+    const int teeth = 8;
+    QPainterPath path;
+    path.setFillRule(Qt::OddEvenFill);
+    for (int i = 0; i < teeth; i++) {
+        double a = i * 2 * M_PI / teeth, w1 = M_PI / teeth * 0.52, w2 = M_PI / teeth * 0.36;
+        QPointF pts[4] = {
+            {c + ri * std::cos(a - w1), c + ri * std::sin(a - w1)}, {c + ro * std::cos(a - w2), c + ro * std::sin(a - w2)},
+            {c + ro * std::cos(a + w2), c + ro * std::sin(a + w2)}, {c + ri * std::cos(a + w1), c + ri * std::sin(a + w1)}};
+        QPainterPath t;
+        t.addPolygon(QPolygonF(QVector<QPointF>(pts, pts + 4)));
+        t.closeSubpath();
+        path = path.united(t);
+    }
+    QPainterPath body;
+    body.addEllipse(QPointF(c, c), ri + 0.5, ri + 0.5);
+    path = path.united(body);
+    QPainterPath h;
+    h.addEllipse(QPointF(c, c), hole, hole);
+    path = path.subtracted(h);
+    p.setPen(Qt::NoPen);
+    p.setBrush(col);
+    p.drawPath(path);
+    p.end();
+    return QIcon(pm);
+}
 
 static std::string ConfigFile()
 {
@@ -244,6 +284,48 @@ static const char* kWatchScript = R"JS(
      stick();
    }, 700);
  })();
+ // 1.05 Twitch : l'heure ajoutee au-dessus des messages agrandit la liste apres le defilement de Twitch -> le bas etait coupe ; on recolle en bas a chaque changement de hauteur (sauf si l'utilisateur est remonte lire)
+ if (isTw) (function(){
+   // 1.08 : l'ascenseur reste en bas (controle toutes les 250 ms + a chaque changement) tant que l'utilisateur n'a pas remonte lui-meme
+   var sc = null, pin = true, usr = 0;
+   function down(){ if (pin && sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight > 1) sc.scrollTop = sc.scrollHeight; }
+   function mark(){ usr = Date.now(); }
+   setInterval(function(){
+     var c = document.querySelector('.chat-scrollable-area__message-container');
+     if (!c) return;
+     var e = c.parentElement, f = null;
+     while (e && e !== document.body) {
+       var oy = getComputedStyle(e).overflowY;
+       if (oy !== 'visible' && oy !== 'clip' && e.scrollHeight > e.clientHeight + 1) { f = e; break; }
+       e = e.parentElement;
+     }
+     if (f && f !== sc) {
+       sc = f; pin = true;
+       sc.addEventListener('wheel', mark, {passive: true}); sc.addEventListener('mousedown', mark, true); sc.addEventListener('touchstart', mark, {passive: true}); sc.addEventListener('keydown', mark, true);
+       sc.addEventListener('scroll', function(){ if (Date.now() - usr < 1500) pin = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 60; }, {passive: true});
+       if (window.ResizeObserver) { var ro = new ResizeObserver(down); ro.observe(c); ro.observe(sc); }
+       new MutationObserver(function(){ down(); setTimeout(down, 100); setTimeout(down, 400); }).observe(c, {childList: true, subtree: true});
+     }
+     down();
+   }, 250);
+ })();
+)JS" R"JS(
+ // 1.07 kick : meme probleme (l'heure ajoutee agrandit la ligne apres le defilement) ; liste virtuelle : on suit la hauteur du conteneur des lignes
+ if (isKick) (function(){
+   var sc = null, box = null, pin = true;
+   function down(){ if (pin && sc) sc.scrollTop = sc.scrollHeight; }
+   setInterval(function(){
+     var r = document.querySelector('div[data-index][class*="inset-x-0"]');
+     if (!r || !r.parentElement || r.parentElement === box) return;
+     var c = r.parentElement, e = c;
+     while (e && e !== document.body) { var oy = getComputedStyle(e).overflowY; if (oy === 'auto' || oy === 'scroll') break; e = e.parentElement; }
+     if (!e || e === document.body) return;
+     box = c; sc = e; pin = true;
+     sc.addEventListener('scroll', function(){ pin = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 60; }, {passive: true});
+     if (window.ResizeObserver) { var ro = new ResizeObserver(down); ro.observe(c); ro.observe(sc); }
+     new MutationObserver(function(){ down(); setTimeout(down, 120); setTimeout(down, 400); }).observe(c, {childList: true, subtree: true});
+   }, 1000);
+ })();
  if (DEBUG) setInterval(function(){ if (q.length) document.title = 'OBSLINK-DBG-' + q.shift(); }, 400);
  new MutationObserver(function(ms){
    if (Date.now() - t0 < quiet) return;
@@ -317,7 +399,9 @@ public:
         const char* ph = kind == Kick ? "Chat.Kick.Placeholder" : kind == YouTube ? "Chat.YouTube.Placeholder" : "Chat.Twitch.Placeholder";
         edit_->setPlaceholderText(QString::fromUtf8(obs_module_text(ph)));
         go_ = new QPushButton(QString::fromUtf8(obs_module_text("Chat.Show")));
-        sound_ = new QPushButton(QString::fromUtf8("\xE2\x99\xAA")); // note de musique
+        sound_ = new QPushButton(); // roue dentee (reglages du chat)
+        sound_->setIcon(GearIcon(palette().buttonText().color()));
+        sound_->setIconSize(QSize(20, 20));
         sound_->setToolTip(QString::fromUtf8(obs_module_text("Chat.SoundTip")));
         sound_->setFixedWidth(32);
         row->addWidget(edit_, 1);
