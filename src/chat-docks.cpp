@@ -58,8 +58,8 @@ static QIcon GearIcon(const QColor& col)
     h.addEllipse(QPointF(c, c), hole, hole);
     path = path.subtracted(h);
     p.setPen(Qt::NoPen);
-    p.setBrush(col);
-    p.drawPath(path);
+    // fillPath : setBrush() est inline dans Qt 6.11 et importe des symboles absents des Qt anciens (OBS < 30)
+    p.fillPath(path, QBrush(col));
     p.end();
     return QIcon(pm);
 }

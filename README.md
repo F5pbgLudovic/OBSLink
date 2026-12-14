@@ -1,4 +1,4 @@
-# OBSLink 1.09
+# OBSLink 1.10
 
 **Multi-output plugin for OBS Studio with per-source "Sound off" / Plugin OBS Studio de sortie multiple avec « Son désactivé » par source audio.**
 
@@ -28,6 +28,7 @@ OBSLink adds a dock **"OBSLink - Sortie multiple"** to OBS Studio: you can strea
 3. It removes the old "Sortie multiple" (obs-multi-rtmp) plugin (backup in `C:\ProgramData\obs-studio\plugins-sauvegarde-OBSLink`) and installs OBSLink in `C:\ProgramData\obs-studio\plugins\OBSLink`.
 4. Options: `/desinstaller` (uninstall), `/silencieux` (no window), `/diagnostic` (read-only check, changes nothing).
 5. **Repair (1.09):** running the installer again repairs a failed install. It finds OBS (registry, Steam, portable or a folder you choose), removes duplicate OBSLink copies, removes the leftover "obs-multi-rtmp [PLUGIN NOT FOUND]" entry from the plugin manager, test-loads `OBSLink.dll` and explains any failure (missing Visual C++ runtime, OBS too old, not 64-bit), and writes `OBSLink-rapport-installation.txt` on the Desktop. OBSLink is fully standalone: do **not** install obs-multi-rtmp (both use the same dock id and hotkeys, so they cannot run together). If the dock is missing, check the **Docks** menu in OBS.
+6. **Older OBS (1.10):** fixes `OBSLink.dll` failing to load on OBS builds with an older Qt (error "procedure entry point ... QPainter::setBrush ... not found"). The gear icon is now drawn with calls available in every Qt 6 version.
 
 The dock appears in OBS under *Docks* ("OBSLink - Sortie multiple"). Your existing obs-multi-rtmp configuration (`obs-multi-rtmp.json` in the profile) is read as is.
 
@@ -70,6 +71,7 @@ OBSLink ajoute à OBS Studio le dock **« OBSLink - Sortie multiple »** : diffu
 3. Il retire l'ancien plugin « Sortie multiple » (obs-multi-rtmp ; sauvegarde dans `C:\ProgramData\obs-studio\plugins-sauvegarde-OBSLink`) et installe OBSLink dans `C:\ProgramData\obs-studio\plugins\OBSLink`.
 4. Options : `/desinstaller`, `/silencieux`, `/diagnostic` (analyse seule, ne modifie rien).
 5. **Réparation (1.09) :** relancer l'installeur répare une installation ratée. Il trouve OBS (registre, Steam, portable ou dossier au choix), retire les copies en double d'OBSLink, supprime l'entrée orpheline « obs-multi-rtmp [PLUGIN INTROUVABLE] » du Gestionnaire de plugins, teste le chargement de `OBSLink.dll` et explique l'échec (Visual C++ manquant, OBS trop ancien, pas en 64 bits), puis écrit `OBSLink-rapport-installation.txt` sur le Bureau. OBSLink est totalement autonome : **n'installez pas** obs-multi-rtmp (même identifiant de dock et mêmes raccourcis, les deux ne peuvent pas fonctionner ensemble). Si le dock manque, regardez le menu **Docks** d'OBS.
+6. **OBS ancien (1.10) :** corrige le plugin qui ne se chargeait pas sur un OBS à Qt plus ancien (erreur « point d'entrée de procédure ... QPainter::setBrush ... introuvable »). La roue dentée est dessinée avec des appels présents dans tous les Qt 6.
 
 Le dock s'affiche dans le menu *Docks* d'OBS. Votre configuration obs-multi-rtmp existante (`obs-multi-rtmp.json` du profil) est lue telle quelle.
 
