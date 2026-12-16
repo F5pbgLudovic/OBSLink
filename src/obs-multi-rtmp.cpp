@@ -21,6 +21,7 @@
 #include "push-widget.h"
 #include "track-mixer.h"
 #include "chat-docks.h"
+#include "updater.h"
 #include "edit-targets-dialog.h"
 #include "plugin-support.h"
 
@@ -236,6 +237,7 @@ public:
 
         ieMenu->addSeparator();
         ieMenu->addAction(obs_module_text("Btn.ShowSettings"), [this]() { ShowAllSettings(); });
+        obslink::UpdaterAddMenu(ieMenu);
 
 
         // start all, stop all
@@ -785,13 +787,13 @@ bool obs_module_load()
                 x->OnOBSEvent(event);
 
             if (event == obs_frontend_event::OBS_FRONTEND_EVENT_FINISHED_LOADING)
-                obslink::OnChatDocksFinishedLoading();
+                { obslink::OnChatDocksFinishedLoading(); obslink::OnUpdaterLoaded(); }
 
             if (event == obs_frontend_event::OBS_FRONTEND_EVENT_FINISHED_LOADING || event == obs_frontend_event::OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED)
                 obslink::RepairInterruptedRoutes();
 
             if (event == obs_frontend_event::OBS_FRONTEND_EVENT_EXIT)
-                obslink::OnChatDocksExit();
+                { obslink::OnChatDocksExit(); obslink::OnUpdaterExit(); }
 
             if (event == obs_frontend_event::OBS_FRONTEND_EVENT_EXIT)
             {   

@@ -1,6 +1,6 @@
 ﻿// Installateur OBSLink : retire « Sortie multiple » (obs-multi-rtmp) s'il est présent, puis installe OBSLink.
-// Le plugin est embarqué dans l'exécutable (ressource « payload.zip »). Aucune connexion Internet.
-// Options : /silencieux (sans fenêtre de confirmation)   /desinstaller (retire OBSLink)   /diagnostic (analyse seulement, ne modifie rien)
+// Le plugin est embarqué dans l'exécutable (ressource « payload.zip »). Aucune connexion Internet (la mise à jour automatique est faite par le plugin, pas par l'installeur).
+// Options : /maj (mise à jour automatique lancée par OBSLink : attend la fermeture d'OBS)   /silencieux (sans fenêtre de confirmation)   /desinstaller (retire OBSLink)   /diagnostic (analyse seulement, ne modifie rien)
 // Relancer l'installeur = RÉPARER une installation ratée (doublons, ancien plugin, entrée « introuvable », dépendances manquantes).
 using System;
 using System.Diagnostics;
@@ -26,12 +26,13 @@ static class Installer
     static int Main(string[] args)
     {
         Application.EnableVisualStyles();
-        bool desinstaller = false, diag = false;
+        bool desinstaller = false, diag = false, maj = false;
         foreach (var a in args)
         {
             if (a.Equals("/silencieux", StringComparison.OrdinalIgnoreCase)) silencieux = true;
             if (a.Equals("/desinstaller", StringComparison.OrdinalIgnoreCase)) desinstaller = true;
             if (a.Equals("/diagnostic", StringComparison.OrdinalIgnoreCase)) diag = true;
+            if (a.Equals("/maj", StringComparison.OrdinalIgnoreCase)) maj = true; // mise à jour lancée par le plugin : pas de question, attend la fermeture d'OBS
         }
 
         string obsDir = TrouveObs();
@@ -50,9 +51,11 @@ static class Installer
         string question = diag ? "Analyser l'installation d'OBSLink (rien ne sera modifié) ?" : desinstaller
             ? "Retirer le plugin OBSLink d'OBS Studio ?"
             : "Ce programme va :\n\n • retirer le plugin « Sortie multiple » (obs-multi-rtmp) s'il est présent,\n • installer OBSLink (même fonctions, avec une coche « Son désactivé » par piste audio),\n • réparer une installation précédente ratée et vérifier que le plugin peut se charger.\n\nVos cibles (Twitch, YouTube...) sont conservées.\n\nContinuer ?";
-        if (!silencieux && MessageBox.Show(question, Titre, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+        if (!silencieux && !maj && MessageBox.Show(question, Titre, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return 1;
 
+        // mise à jour automatique : attendre (sans fenêtre) que OBS soit fermé, 30 min au plus
+        if (maj) for (int i = 0; i < 1800 && Process.GetProcessesByName("obs64").Length > 0; i++) System.Threading.Thread.Sleep(1000);
         // OBS ouvert ? les DLL seraient verrouillées
         while (!diag && Process.GetProcessesByName("obs64").Length > 0)
         {

@@ -14,6 +14,16 @@
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QElapsedTimer>
+#include <QPointer>
+#include <QTextBrowser>
+#include <QScrollBar>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QScreen>
+#include <QGuiApplication>
+#include <QActionGroup>
+#include <algorithm>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
@@ -100,6 +110,7 @@ struct SoundCfg {
     std::string file = "C:/Windows/Media/Windows Notify Messaging.wav";
     int volume = 60; // 0..100
     bool dark = true; // mode sombre des pages de chat
+    int slow = 1;     // defilement du chat : 1 = normal, 2..6 = N fois moins vite, 0 = arret (l'utilisateur fait defiler)
 };
 
 // Script injecte dans la page : detecte les nouveaux messages et change le titre
@@ -221,7 +232,7 @@ static const char* kWatchScript = R"JS(
    function mTxt(el){ var m = el.querySelector('#message'); return m ? (m.textContent || '').replace(/\s+/g, ' ').trim() : ''; }
    function isDel(el){ if (el.hasAttribute('is-deleted')) return true; var m = mTxt(el); return !!m && DELYT.test(m); }
    function red(row){ if (row.__has) row.classList.add('obl-red'); }
-   function stick(){ if (pin && mir) mir.scrollTop = mir.scrollHeight; }
+   function stick(){ if (modeBackTo1()) pin = true; if (slowFollow(mir)) return; if (pin && mir) mir.scrollTop = mir.scrollHeight; }
    function fill(el, row, tries){
      if (isDel(el)) { red(row); return; }
      var tx = (el.textContent || '').replace(/\s+/g, ' ').trim();
@@ -270,6 +281,7 @@ static const char* kWatchScript = R"JS(
      }
    });
    setInterval(function(){
+     stick();
      var cur = document.querySelector('#item-scroller #items');
      if (!cur || cur === itemsEl) return;
      obs.disconnect(); itemsEl = cur;
@@ -288,7 +300,7 @@ static const char* kWatchScript = R"JS(
  if (isTw) (function(){
    // 1.08 : l'ascenseur reste en bas (controle toutes les 250 ms + a chaque changement) tant que l'utilisateur n'a pas remonte lui-meme
    var sc = null, pin = true, usr = 0;
-   function down(){ if (pin && sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight > 1) sc.scrollTop = sc.scrollHeight; }
+   function down(){ if (modeBackTo1()) pin = true; if (slowFollow(sc)) return; if (pin && sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight > 1) sc.scrollTop = sc.scrollHeight; }
    function mark(){ usr = Date.now(); }
    setInterval(function(){
      var c = document.querySelector('.chat-scrollable-area__message-container');
@@ -310,10 +322,85 @@ static const char* kWatchScript = R"JS(
    }, 250);
  })();
 )JS" R"JS(
+ // 1.11 ralentissement du chat : window.__oblSlow = 1 (normal), 2..6 (le chat avance N fois moins vite), 0 (arret : l'ascenseur ne bouge plus, l'utilisateur le fait avancer)
+ var prevN = 1;
+ function slowMode(){ var v = window.__oblSlow; return (typeof v === 'number') ? v : 1; }
+ function modeBackTo1(){ var n = slowMode(), r = prevN !== 1 && n === 1; prevN = n; return r; }
+ function userBusy(sc){ return sc.__obldown || Date.now() - (sc.__oblusr || 0) < 4000; }
+ function watchUser(sc){
+   if (sc.__oblw) return; sc.__oblw = 1;
+   var mark = function(){ sc.__oblusr = Date.now(); };
+   ['wheel', 'touchstart', 'keydown'].forEach(function(t){ sc.addEventListener(t, mark, {passive: true, capture: true}); });
+   sc.addEventListener('mousedown', function(){ sc.__obldown = 1; mark(); }, true);
+   window.addEventListener('mouseup', function(){ sc.__obldown = 0; mark(); }, true);
+   // la page (Twitch, kick) remet l'ascenseur en bas toute seule : on le ramene a la position voulue avant l'affichage
+   sc.addEventListener('scroll', function(){
+     if (slowMode() === 1 || userBusy(sc) || sc.__oblpos === undefined) return;
+     if (Math.abs(sc.scrollTop - sc.__oblpos) > 1) sc.scrollTop = sc.__oblpos;
+   }, {passive: true});
+ }
+ // vrai si le mode ralenti/arret gere le defilement (le code qui colle en bas ne doit alors rien faire)
+ function slowFollow(sc){
+   var n = slowMode();
+   if (n === 1) { if (sc) sc.__oblpos = undefined; return false; }
+   if (!sc) return true;
+   watchUser(sc);
+   var mx = sc.scrollHeight - sc.clientHeight;
+   sc.__oblN = n;
+   if (sc.__oblpos === undefined || userBusy(sc)) { sc.__oblpos = sc.scrollTop; sc.__oblmx = mx; return true; }
+   var d = mx - sc.__oblmx; sc.__oblmx = mx;
+   if (d !== 0) sc.__oblpos = Math.max(0, Math.min(mx, sc.__oblpos + (d < 0 ? d : (n > 0 ? d / n : 0))));
+   if (Math.abs(sc.scrollTop - sc.__oblpos) > 1) sc.scrollTop = sc.__oblpos;
+   return true;
+ }
  // 1.07 kick : meme probleme (l'heure ajoutee agrandit la ligne apres le defilement) ; liste virtuelle : on suit la hauteur du conteneur des lignes
+ // 1.11 survol de 3 s sur un pseudo : le plugin ouvre une fenetre avec les seuls messages de cette personne (titre OBSLINK-USR)
+ (function(){
+   var HOV = 3000, timer = null, cur = null, un = 0;
+   var rowSel = isYt ? '.obl-row' : isTw ? '[data-a-target="chat-line-message"]' : 'div[data-index][class*="inset-x-0"]';
+   function clean(s){ return (s || '').replace(/[​\s]+/g, ' ').trim(); }
+   function info(row){
+     var u = '', m = '', t = '', te = row.querySelector('.obl-t');
+     if (te) t = clean(te.textContent);
+     if (isYt) { var n = row.querySelector('.obl-n'), b = row.querySelector('.obl-m'); if (!n || !b) return null; u = clean(n.textContent); m = clean(b.textContent); }
+     else if (isTw) { var n2 = row.querySelector('.chat-author__display-name,[data-a-target="chat-message-username"]'), b2 = row.querySelector('[data-a-target="chat-line-message-body"]'); if (!n2 || !b2) return null; u = clean(n2.textContent); m = clean(b2.textContent); }
+     else {
+       var all = clean(row.textContent), tx = all.replace(/^(\d{2}:\d{2}\s*)+/, ''), k = tx.indexOf(':');
+       if (k < 1) return null;
+       u = tx.slice(0, k).trim(); m = tx.slice(k + 1).trim();
+       if (!t) { var hm = all.match(/^\d{2}:\d{2}/); t = hm ? hm[0] : ''; }
+     }
+     return u ? {u: u, m: m, t: t} : null;
+   }
+   function nameEl(t){
+     if (!t || !t.closest) return null;
+     if (isYt) return t.closest('.obl-n');
+     if (isTw) return t.closest('.chat-author__display-name,[data-a-target="chat-message-username"]');
+     var row = t.closest(rowSel), inf = row && info(row);
+     if (!inf) return null;
+     var e = t;
+     while (e && e !== row) { var tx = clean(e.textContent).replace(/:$/, '').trim(); if (tx === inf.u) return e; if (tx.length > inf.u.length + 2) break; e = e.parentElement; }
+     return null;
+   }
+   function fire(el){
+     var row = el.closest(rowSel), inf = row && info(row);
+     if (!inf) return;
+     var list = [], all = document.querySelectorAll(rowSel);
+     for (var i = 0; i < all.length; i++) { var x = info(all[i]); if (x && x.u.toLowerCase() === inf.u.toLowerCase()) list.push([x.t, x.m.slice(0, 300)]); }
+     document.title = 'OBSLINK-USR-' + (++un) + '|' + JSON.stringify({u: inf.u, m: list.slice(-50)});
+   }
+   document.addEventListener('mouseover', function(ev){
+     var el = nameEl(ev.target);
+     if (el === cur) return;
+     cur = el; clearTimeout(timer);
+     if (el) timer = setTimeout(function(){ if (cur === el) fire(el); }, HOV);
+   }, true);
+   document.addEventListener('mouseleave', function(){ cur = null; clearTimeout(timer); }, true);
+   document.addEventListener('mousedown', function(){ cur = null; clearTimeout(timer); }, true);
+ })();
  if (isKick) (function(){
    var sc = null, box = null, pin = true;
-   function down(){ if (pin && sc) sc.scrollTop = sc.scrollHeight; }
+   function down(){ if (modeBackTo1()) pin = true; if (slowFollow(sc)) return; if (pin && sc) sc.scrollTop = sc.scrollHeight; }
    setInterval(function(){
      var r = document.querySelector('div[data-index][class*="inset-x-0"]');
      if (!r || !r.parentElement || r.parentElement === box) return;
@@ -378,6 +465,12 @@ public slots:
     {
         if (t.startsWith("OBSLINK-DBG-")) {
             blog(LOG_INFO, TAG "chat %s : element ajoute %s", Key(), tostdu8(t.mid(12).left(200)).c_str());
+            return;
+        }
+        if (t.startsWith("OBSLINK-USR-")) {
+            if (t == lastUsr_) return;
+            lastUsr_ = t;
+            ShowUserPopup(t.mid(t.indexOf('|') + 1));
             return;
         }
         if (!t.startsWith("OBSLINK-MSG-")) return;
@@ -487,6 +580,7 @@ public:
             cfg_.file = s.value("file", cfg_.file);
             cfg_.volume = std::max(0, std::min(100, s.value("volume", 60)));
             cfg_.dark = s.value("dark", true);
+            cfg_.slow = std::max(0, std::min(6, s.value("slow", 1)));
         }
         if (edit_->text().trimmed().isEmpty()) {
             // rien de saisi : nom de compte memorise par OBS dans le profil (aucun jeton n'est lu)
@@ -553,14 +647,72 @@ private:
             g_cef->wait_for_browser_init();
             web_ = g_cef->create_widget(this, url.toStdString(), nullptr);
             if (web_) {
-                std::string ytScript = kYtLiveScript;
-                ytScript.replace(ytScript.find("@DARK@"), 6, cfg_.dark ? "&dark_theme=1" : "");
-                web_->setStartupScript(std::string(kWatchScript) + ytScript);
+                web_->setStartupScript(BuildStartupScript());
                 QObject::connect(web_, SIGNAL(titleChanged(QString)), this, SLOT(OnTitle(QString)));
                 QObject::connect(web_, SIGNAL(urlChanged(QString)), this, SLOT(OnUrl(QString)));
                 lay_->addWidget(web_, 1);
             }
         }
+    }
+
+    std::string BuildStartupScript() const
+    {
+        std::string ytScript = kYtLiveScript;
+        ytScript.replace(ytScript.find("@DARK@"), 6, cfg_.dark ? "&dark_theme=1" : "");
+        return "window.__oblSlow=" + std::to_string(cfg_.slow) + ";" + kWatchScript + ytScript;
+    }
+
+    // applique tout de suite le defilement choisi a la page ouverte (et le garde pour les rechargements)
+    void ApplySlow()
+    {
+        if (!web_) return;
+        web_->setStartupScript(BuildStartupScript());
+        web_->executeJavaScript("window.__oblSlow=" + std::to_string(cfg_.slow) + ";");
+    }
+
+    // fenetre des messages d'un seul pseudo : molette pour parcourir, se ferme des que la souris en sort
+    void ShowUserPopup(const QString& json)
+    {
+        auto doc = QJsonDocument::fromJson(json.toUtf8());
+        if (!doc.isObject()) return;
+        QString user = doc.object().value("u").toString();
+        QJsonArray arr = doc.object().value("m").toArray();
+        if (user.isEmpty()) return;
+        if (popup_) popup_->close();
+        const QString bg = cfg_.dark ? "#18181b" : "#ffffff", fg = cfg_.dark ? "#efeff1" : "#18181b", dim = cfg_.dark ? "#adadb8" : "#6b6b76";
+        auto dlg = new QDialog(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+        dlg->setAttribute(Qt::WA_DeleteOnClose);
+        dlg->setAttribute(Qt::WA_ShowWithoutActivating);
+        dlg->setStyleSheet(QString("QDialog{background:%1;border:1px solid %2;} QTextBrowser{background:%1;color:%3;border:none;}").arg(bg, dim, fg));
+        auto lay = new QVBoxLayout(dlg);
+        lay->setContentsMargins(2, 2, 2, 2);
+        auto tb = new QTextBrowser(dlg);
+        tb->setOpenLinks(false);
+        QString html = QString("<div style='font-size:13px'><b>%1</b> <span style='color:%2'>(%3)</span></div><hr>").arg(user.toHtmlEscaped(), dim).arg(arr.size());
+        for (const auto& v : arr) {
+            QJsonArray r = v.toArray();
+            QString t = r.size() > 0 ? r[0].toString() : QString(), m = r.size() > 1 ? r[1].toString() : QString();
+            html += QString("<div style='margin-bottom:5px'><span style='color:%1'>%2</span> %3</div>").arg(dim, t.toHtmlEscaped(), m.toHtmlEscaped());
+        }
+        tb->setHtml(html);
+        lay->addWidget(tb);
+        const int W = 380;
+        tb->document()->setTextWidth(W - 24);
+        const int H = std::max(70, std::min(420, (int)tb->document()->size().height() + 16));
+        dlg->resize(W, H);
+        QPoint c = QCursor::pos();
+        QScreen* sc = QGuiApplication::screenAt(c);
+        QRect ar = sc ? sc->availableGeometry() : QRect(0, 0, 1920, 1080);
+        int x = std::max(ar.left(), std::min(c.x() - W / 2, ar.right() - W + 1));
+        int y = std::max(ar.top(), std::min(c.y() - 20, ar.bottom() - H + 1));
+        dlg->move(x, y);
+        auto poll = new QTimer(dlg);
+        connect(poll, &QTimer::timeout, dlg, [dlg]() { if (!dlg->frameGeometry().contains(QCursor::pos())) dlg->close(); });
+        poll->start(100);
+        popup_ = dlg;
+        dlg->show();
+        dlg->raise();
+        tb->verticalScrollBar()->setValue(tb->verticalScrollBar()->maximum());
     }
 
     void OnNewMessage()
@@ -609,7 +761,7 @@ private:
     void SaveSound()
     {
         auto j = ReadConfig();
-        j[std::string(Key()) + "_sound"] = { {"enabled", cfg_.enabled}, {"file", cfg_.file}, {"volume", cfg_.volume}, {"dark", cfg_.dark} };
+        j[std::string(Key()) + "_sound"] = { {"enabled", cfg_.enabled}, {"file", cfg_.file}, {"volume", cfg_.volume}, {"dark", cfg_.dark}, {"slow", cfg_.slow} };
         WriteConfig(j);
     }
 
@@ -622,6 +774,18 @@ private:
         auto actDark = menu.addAction(QString::fromUtf8(obs_module_text("Chat.Dark")));
         actDark->setCheckable(true);
         actDark->setChecked(cfg_.dark);
+        auto slowMenu = menu.addMenu(QString::fromUtf8(obs_module_text("Chat.Slow")));
+        QAction* slowActs[7];
+        {
+            auto grp = new QActionGroup(&menu);
+            const int order[7] = {1, 2, 3, 4, 5, 6, 0};
+            for (int k = 0; k < 7; k++) {
+                slowActs[k] = slowMenu->addAction(SlowLabel(order[k]));
+                slowActs[k]->setCheckable(true);
+                slowActs[k]->setActionGroup(grp);
+                slowActs[k]->setChecked(cfg_.slow == order[k]);
+            }
+        }
         auto actSize = menu.addAction(QString::fromUtf8(obs_module_text("Chat.SameSize")));
         auto actSet = menu.addAction(QString::fromUtf8(obs_module_text("Chat.SoundSettings")));
         auto actReload = menu.addAction(QString::fromUtf8(obs_module_text("Chat.Reload")));
@@ -630,6 +794,11 @@ private:
         if (chosen == actOn) {
             cfg_.enabled = actOn->isChecked();
             SaveSound();
+        } else if (chosen && std::find(slowActs, slowActs + 7, chosen) != slowActs + 7) {
+            const int order[7] = {1, 2, 3, 4, 5, 6, 0};
+            cfg_.slow = order[std::find(slowActs, slowActs + 7, chosen) - slowActs];
+            SaveSound();
+            ApplySlow();
         } else if (chosen == actDark) {
             cfg_.dark = actDark->isChecked();
             SaveSound();
@@ -645,6 +814,13 @@ private:
             if (web_) { lay_->removeWidget(web_); web_->hide(); web_->deleteLater(); web_ = nullptr; }
             Apply(false);
         }
+    }
+
+    static QString SlowLabel(int n)
+    {
+        if (n == 1) return QString::fromUtf8(obs_module_text("Chat.Slow.Normal"));
+        if (n == 0) return QString::fromUtf8(obs_module_text("Chat.Slow.Stop"));
+        return QString::fromUtf8(obs_module_text("Chat.Slow.Div")).arg(n);
     }
 
     void SoundDialog()
@@ -682,6 +858,14 @@ private:
         form->addRow(QString::fromUtf8(obs_module_text("Chat.Volume")), rowVol);
         auto test = new QPushButton(QString::fromUtf8(obs_module_text("Chat.Test")));
         form->addRow(test);
+        auto slowBox = new QComboBox();
+        const int order[7] = {1, 2, 3, 4, 5, 6, 0};
+        for (int k = 0; k < 7; k++) slowBox->addItem(SlowLabel(order[k]), order[k]);
+        slowBox->setCurrentIndex(std::max(0, slowBox->findData(cfg_.slow)));
+        form->addRow(QString::fromUtf8(obs_module_text("Chat.Slow")), slowBox);
+        auto slowHint = new QLabel(QString::fromUtf8(obs_module_text("Chat.Slow.Hint")));
+        slowHint->setWordWrap(true);
+        form->addRow(slowHint);
         auto bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
         form->addRow(bb);
         connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
@@ -706,7 +890,9 @@ private:
             cfg_.enabled = chk->isChecked();
             cfg_.file = tostdu8(combo->currentData().toString());
             cfg_.volume = slider->value();
+            cfg_.slow = slowBox->currentData().toInt();
             SaveSound();
+            ApplySlow();
         }
         StopSound();
     }
@@ -723,6 +909,8 @@ private:
     QElapsedTimer timer_;
     QSize pref_;
     QString lastTitle_;
+    QString lastUsr_;
+    QPointer<QDialog> popup_;
     QTimer* saveTimer_ = nullptr;
 };
 
