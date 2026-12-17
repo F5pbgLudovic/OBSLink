@@ -11,6 +11,7 @@
 #include <tuple>
 #include <unordered_map>
 #include "push-widget.h"
+#include "gear-icon.h"
 #include "output-config.h"
 #include "protocols.h"
 
@@ -919,7 +920,9 @@ public:
         layout->addWidget(titleWidget, 0, 1);
 
         // Start/Stop shares the title row, pushed to the right edge.
-        layout->addWidget(snd_ = new QPushButton(QString::fromUtf8("\xE2\x99\xAA"), this), 0, 2);
+        layout->addWidget(snd_ = new QPushButton(this), 0, 2);
+        snd_->setIcon(GearIcon(snd_->palette().buttonText().color())); // 1.12 roue dentee : reglages du son par source
+        snd_->setIconSize(QSize(18, 18));
         snd_->setToolTip(QString::fromUtf8(obs_module_text("Sound.ButtonTip")));
         snd_->setFixedWidth(30);
         QObject::connect(snd_, &QPushButton::clicked, [this]() { ShowSourceMuteMenu(); });
