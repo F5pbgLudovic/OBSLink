@@ -5,6 +5,9 @@
 #include <QMenu>
 #include <QWidgetAction>
 #include <atomic>
+#include <map>
+#include <Windows.h>
+#include <util/platform.h>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -283,6 +286,55 @@ public:
     }
 };
 
+
+
+// ---- etat des cibles pour les programmes exterieurs (ex. ElgatoLink) : plugin_config/OBSLink/status.json ----
+// {"obs_pid":N,"targets":[{"id":"...","name":"...","state":"live|connecting|error|idle"}]} ; reecrit a chaque changement d'etat.
+namespace {
+std::mutex g_statusMutex;
+std::map<std::string, std::pair<std::string, std::string>> g_statusMap; // id -> (name, state)
+
+std::string JsonEsc(const std::string& s)
+{
+    std::string o;
+    for (unsigned char c : s) {
+        if (c == '"' || c == '\\') { o += '\\'; o += (char)c; }
+        else if (c < 0x20) { char b[8]; snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+        else o += (char)c;
+    }
+    return o;
+}
+
+void WriteStatusFile()
+{
+    char dir[512];
+    if (os_get_config_path(dir, sizeof(dir), "obs-studio/plugin_config/OBSLink") <= 0)
+        return;
+    os_mkdirs(dir);
+    std::string path = std::string(dir) + "/status.json", tmp = path + ".tmp";
+    std::string j = "{\"obs_pid\":" + std::to_string((long long)GetCurrentProcessId()) + ",\"targets\":[";
+    bool first = true;
+    for (auto& kv : g_statusMap) {
+        if (!first) j += ",";
+        first = false;
+        j += "{\"id\":\"" + JsonEsc(kv.first) + "\",\"name\":\"" + JsonEsc(kv.second.first) + "\",\"state\":\"" + kv.second.second + "\"}";
+    }
+    j += "]}";
+    if (FILE* f = os_fopen(tmp.c_str(), "wb")) {
+        fwrite(j.data(), 1, j.size(), f);
+        fclose(f);
+        os_safe_replace(path.c_str(), tmp.c_str(), nullptr);
+    }
+}
+
+void PublishTargetState(const std::string& id, const std::string& name, const char* state)
+{
+    std::lock_guard<std::mutex> lk(g_statusMutex);
+    if (state) g_statusMap[id] = {name, state};
+    else g_statusMap.erase(id);
+    WriteStatusFile();
+}
+} // namespace
 
 class PushWidgetImpl : public PushWidget, public IOBSOutputEventHanlder
 {
@@ -851,6 +903,16 @@ class PushWidgetImpl : public PushWidget, public IOBSOutputEventHanlder
     }
 
     void UpdateStatusDot(bool stopped = false) {
+        const char* state = "idle";
+        if (isReconnecting_ || isConnecting_)
+            state = "connecting";
+        else if (!stopped && IsRunning())
+            state = "live";
+        else if (lastErrorCode_ != 0)
+            state = "error";
+        if (config_)
+            PublishTargetState(targetid_, config_->name, state);
+
         if (!status_dot_)
             return;
 
@@ -985,6 +1047,7 @@ public:
             obs_hotkey_unregister(stopHotkeyId_);
 
         ReleaseOutput();
+        PublishTargetState(targetid_, "", nullptr);
     }
 
     // QLabel with word wrap reports a far too tall sizeHint, which makes the

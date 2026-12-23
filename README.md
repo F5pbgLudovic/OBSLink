@@ -1,4 +1,4 @@
-# OBSLink 1.12
+# OBSLink 1.13
 
 **Multi-output plugin for OBS Studio with per-source "Sound off" / Plugin OBS Studio de sortie multiple avec « Son désactivé » par source audio.**
 
@@ -21,6 +21,7 @@ OBSLink adds a dock **"OBSLink - Sortie multiple"** to OBS Studio: you can strea
 * **Chat scrolling speed (1.11).** In each chat dock (gear icon → *Sound and scrolling settings…*, or right-click → *Chat scrolling*): Normal, **slowed ÷2 to ÷6** (the chat moves N times slower than incoming messages) or **Stop** (the scrollbar stays put and you move it yourself with the wheel). Touching the chat always takes over for 4 seconds. Saved per dock.
 * **Hover a nickname for 3 seconds (1.11).** A small window opens with only that person's messages still shown in the chat; scroll it with the mouse wheel; it closes by itself as soon as the mouse leaves it. On kick the nickname is guessed from the line text.
 * **Automatic update (1.11).** Menu *Import/Export* of the OBSLink dock: tick *OBSLink automatic update* (on by default) or click *Check for an update now…*. OBSLink reads the latest GitHub release (public API, nothing about you is sent), offers the download in a non-blocking window, checks size and SHA-256, and installs it **only when you close OBS** (Windows then asks for administrator permission). Settings: `%APPDATA%\obs-studio\plugin_config\OBSLink\settings.json`.
+* **Target status for other programs (1.13).** OBSLink now writes the live state of every target (`live`, `connecting`, `error`, `idle`) to `%APPDATA%\obs-studio\plugin_config\OBSLink\status.json` each time it changes, so a Stream Deck or any script can show what is really streaming. The start/stop hotkeys (`obs-multi-rtmp.start.<id>` / `obs-multi-rtmp.stop.<id>`) are unchanged.
 * **Gear icon on the sound button (1.12).** The small button just before *Start* on each target (per-source mute menu) now shows a gear instead of a hard-to-read note symbol.
 * Per-target encoder, resolution, FPS, bitrate, audio track, output scene.
 * Import / export of all settings (confirmation before exporting stream keys), and a "show / copy all settings" window (keys masked).
@@ -69,6 +70,7 @@ OBSLink ajoute à OBS Studio le dock **« OBSLink - Sortie multiple »** : diffu
 * **Vitesse de défilement du chat (1.11).** Dans chaque dock de chat (roue dentée → *Réglages du son et du défilement…*, ou clic droit → *Défilement du chat*) : Normal, **ralenti ÷2 à ÷6** (le chat avance N fois moins vite que les messages qui arrivent) ou **Arrêt** (l'ascenseur ne bouge plus, vous le faites avancer à la molette). Toucher au chat reprend la main pendant 4 secondes. Réglage mémorisé par dock.
 * **Survol d'un pseudo pendant 3 secondes (1.11).** Une petite fenêtre s'ouvre avec les seuls messages de cette personne encore affichés dans le chat ; molette pour la parcourir ; elle se ferme toute seule dès que la souris en sort. Sur kick, le pseudo est deviné d'après le texte de la ligne.
 * **Mise à jour automatique (1.11).** Menu *Import/Export* du dock OBSLink : cochez *Mise à jour automatique d'OBSLink* (activée par défaut) ou cliquez *Rechercher une mise à jour maintenant…*. OBSLink lit la dernière version publiée sur GitHub (API publique, rien sur vous n'est envoyé), propose le téléchargement dans une fenêtre qui ne bloque rien, vérifie taille et SHA-256, et l'installe **seulement quand vous fermez OBS** (Windows demande alors l'autorisation administrateur). Réglages : `%APPDATA%\obs-studio\plugin_config\OBSLink\settings.json`.
+* **État des cibles pour d'autres programmes (1.13).** OBSLink écrit maintenant l'état réel de chaque cible (`live`, `connecting`, `error`, `idle`) dans `%APPDATA%\obs-studio\plugin_config\OBSLink\status.json` à chaque changement : un Stream Deck ou un script peut afficher ce qui diffuse vraiment. Les raccourcis démarrer/arrêter (`obs-multi-rtmp.start.<id>` / `obs-multi-rtmp.stop.<id>`) ne changent pas.
 * **Roue dentée sur le bouton du son (1.12).** Le petit bouton juste avant *Démarrer* sur chaque cible (menu de coupure du son par source) affiche maintenant une roue dentée au lieu d'une note peu lisible.
 * Encodeur, résolution, FPS, débit, piste audio et scène de sortie par cible.
 * Import / export de tous les réglages (confirmation avant d'exporter les clés), fenêtre « Afficher / copier tous les paramètres » (clés masquées).
